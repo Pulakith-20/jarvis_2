@@ -332,6 +332,7 @@ class JarvisService : Service() {
     /** Increases with every task; a result from a task that was interrupted is never spoken. */
     @Volatile private var taskId = 0
     @Volatile private var activeSession: ChatSession? = null
+    @Volatile private var activeAgent: PhoneAgent? = null
     /** Recent requests and replies, so follow-ups like "and tell her I'll be late" make sense. */
     private val conversation = ArrayDeque<Pair<String, String>>()
     private var lastExchangeAt = 0L
@@ -431,7 +432,7 @@ class JarvisService : Service() {
         state = State.LISTENING_COMMAND
         update("Listening…")
         speaker.warmUp() // load the voice now, so the reply has no delay
-        island { it.listening(if (useOfflineAsr) ({ voice.partialText }) else null, { voice.level }) }
+        island { it.listening({ if (useOfflineAsr) voice.partialText else google.partialText }, { voice.level }) }
         if (useOfflineAsr) {
             voice.start()
             // Keeps transcribing from the wake word on, so "Hey Jarvis, call mum" works in one breath.
@@ -495,8 +496,23 @@ class JarvisService : Service() {
                 update(said ?: "Okay")
                 if (said != null && said != "Cancelled.") say(said, interruptible = true, public = true) { resumeListening() } else resumeListening()
             }
+            interruptedWork && text != null && isSteeringPhrase(text) && activeAgent != null -> {
+                activeAgent?.steer(text)
+                interruptedWork = false
+                state = State.WORKING
+                island { it.working(board.foreground()?.text) }
+                update("Updating task: $text")
+                say("Got it, adjusting.", interruptible = true)
+            }
             else -> runTask(text)
         }
+    }
+
+    /** True when the user is redirecting a running phone task rather than replacing it outright. */
+    private fun isSteeringPhrase(text: String): Boolean {
+        val t = text.trim().lowercase()
+        return t.startsWith("actually ") || t.startsWith("instead ") || t.startsWith("no ") ||
+            t.startsWith("no, ") || t.startsWith("change it ") || t.startsWith("wait ")
     }
 
 
@@ -947,7 +963,11 @@ class JarvisService : Service() {
                         if (!waitForUnlock(id)) return@withUi AgentResult(false, UNLOCK_PROMPT)
                         // Tapping through apps doesn't count as using the phone, so without this the screen timed out
                         // and locked part way through a longer task, which stopped it after the first steps.
-                        keepScreenOn { PhoneAgent(settings, hostFor(id), aiRouter).run(task, earlier) }
+                        keepScreenOn {
+                            val agent = PhoneAgent(settings, hostFor(id), aiRouter)
+                            activeAgent = agent
+                            try { agent.run(task, earlier) } finally { if (activeAgent === agent) activeAgent = null }
+                        }
                     }
                 } else {
                     if (waitForUnlock(id)) runChatTask(task, earlier, id) else AgentResult(false, UNLOCK_PROMPT)

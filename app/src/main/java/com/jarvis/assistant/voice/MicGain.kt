@@ -26,25 +26,40 @@ internal class MicGain {
     /** Loudness of recent speech before gain: jumps up with a loud block, then fades over a second or two. */
     private var envelope = 0f
 
+    // 1-pole high-pass filter (~80 Hz at 16 kHz) to remove DC offset, wind, and AC hum before RMS/ASR.
+    private var hpPrevIn = 0f
+    private var hpPrevOut = 0f
+
     /**
      * Scales [x] in place and returns its loudness (RMS) before scaling. With [learn] false the
      * noise level is left alone (Jarvis is speaking, and its own voice is not the room's noise).
      */
     fun process(x: FloatArray, learn: Boolean = true): Float {
+        // Strip DC offset and sub-80 Hz rumble in place so quiet speech isn't masked by room hum.
+        for (i in x.indices) {
+            val inp = x[i]
+            val out = HP_ALPHA * (hpPrevOut + inp - hpPrevIn)
+            hpPrevIn = inp
+            hpPrevOut = out
+            x[i] = out
+        }
         val raw = rms(x)
+        val dt = (x.size / REF_BLOCK_SAMPLES).coerceIn(0.25f, 2f)
         if (learn) {
             // The noise floor follows the quietest blocks: down quickly, up only slowly, so speech doesn't raise it.
-            noiseFloor = if (raw < noiseFloor) noiseFloor * 0.7f + raw * 0.3f else noiseFloor * NOISE_RISE
+            val rise = Math.pow(NOISE_RISE.toDouble(), dt.toDouble()).toFloat()
+            noiseFloor = if (raw < noiseFloor) noiseFloor * 0.7f + raw * 0.3f else noiseFloor * rise
             noiseFloor = noiseFloor.coerceIn(MIN_NOISE, MAX_NOISE)
         }
-        envelope = maxOf(raw, envelope * ENVELOPE_FADE)
+        val fade = Math.pow(ENVELOPE_FADE.toDouble(), dt.toDouble()).toFloat()
+        envelope = maxOf(raw, envelope * fade)
 
         val wanted = (TARGET_RMS / envelope.coerceAtLeast(1e-6f)).coerceIn(1f, MAX_GAIN)
         val noiseCap = (MAX_NOISE_AFTER_GAIN / noiseFloor).coerceAtLeast(1f) // never turn the room's hiss into a roar
         val target = minOf(wanted, noiseCap)
         val before = gain
         // Down at once, so loud speech is never clipped; up gradually, so the level doesn't pump between words.
-        gain = if (target < before) target else before + (target - before) * RISE
+        gain = if (target < before) target else before + (target - before) * (RISE * dt).coerceAtMost(1f)
         if (gain <= 1.01f && before <= 1.01f) return raw
         if (gain < before) {
             for (i in x.indices) x[i] = tanh(x[i] * gain)
@@ -61,10 +76,12 @@ internal class MicGain {
         const val MAX_GAIN = 32f
         /** Background noise is never amplified beyond this. */
         const val MAX_NOISE_AFTER_GAIN = 0.01f
+        private const val REF_BLOCK_SAMPLES = 1600f // 100 ms at 16 kHz
+        private const val HP_ALPHA = 0.969f         // ~80 Hz high-pass cutoff at 16 kHz
         private const val MIN_NOISE = 0.00005f
         private const val MAX_NOISE = 0.05f
-        private const val NOISE_RISE = 1.004f   // per 100 ms block: doubles in about 17 s
-        private const val ENVELOPE_FADE = 0.93f // per 100 ms block: halves in about 1 s
+        private const val NOISE_RISE = 1.004f       // per 100 ms block: doubles in about 17 s
+        private const val ENVELOPE_FADE = 0.93f     // per 100 ms block: halves in about 1 s
         private const val RISE = 0.2f
 
         fun rms(x: FloatArray): Float {

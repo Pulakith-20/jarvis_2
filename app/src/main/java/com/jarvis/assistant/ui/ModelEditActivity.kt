@@ -55,7 +55,7 @@ class ModelEditActivity : AppCompatActivity() {
             ui.primarySwitch.isChecked = settings.primaryId == start.id
         } else {
             applyPresetDefaults(preset, previous = null)
-            ui.effortChips.select("medium")
+            ui.effortChips.select("low")
             ui.primarySwitch.isChecked = settings.profiles().isEmpty()
         }
         ui.providerChips.select(preset.id)
@@ -92,14 +92,41 @@ class ModelEditActivity : AppCompatActivity() {
         ui.baseUrlLayout.visibility = if (local) View.VISIBLE else View.GONE
         ui.apiKeyLayout.visibility = if (p.needsKey || p.id == "custom") View.VISIBLE else View.GONE
         ui.apiKeyLayout.hint = getString(if (p.needsKey) R.string.api_key else R.string.api_key_optional)
-        ui.effortSection.visibility = if (p.kind == ApiKind.ANTHROPIC) View.VISIBLE else View.GONE
+        val supportsEffort = p.kind == ApiKind.ANTHROPIC || p.kind == ApiKind.FIREBASE_AI || p.id == "gemini" || p.id == "openai"
+        ui.effortSection.visibility = if (supportsEffort) View.VISIBLE else View.GONE
+        if (supportsEffort && ui.effortChips.selectedTag == null) ui.effortChips.select("low")
         ui.providerHint.text = HINTS[p.id]?.let(::getString).orEmpty()
+        populateQuickModels(p)
+    }
+
+    private fun populateQuickModels(p: ProviderPreset) {
+        val suggestions = QUICK_MODELS[p.id].orEmpty()
+        ui.quickModelChips.removeAllViews()
+        ui.quickModelsSection.visibility = if (suggestions.isEmpty()) View.GONE else View.VISIBLE
+        val density = resources.displayMetrics.density
+        suggestions.forEach { (label, id) ->
+            val chip = com.google.android.material.chip.Chip(this).apply {
+                text = label
+                isCheckable = false
+                chipBackgroundColor = android.content.res.ColorStateList.valueOf(color(R.color.surface_high))
+                setTextColor(color(R.color.text))
+                chipStrokeColor = android.content.res.ColorStateList.valueOf(color(R.color.stroke))
+                chipStrokeWidth = density
+                setOnClickListener {
+                    ui.model.setText(id)
+                    if ("Fast" in label || "Instant" in label || "Control" in label) {
+                        ui.effortChips.select("low")
+                    }
+                }
+            }
+            ui.quickModelChips.addView(chip)
+        }
     }
 
     private fun current(): ModelProfile? {
         ui.apiKeyLayout.error = null
         ui.name.error = null
-        val url = if (preset.needsKey) preset.defaultBaseUrl else ui.baseUrl.text.toString().trim().ifBlank { preset.defaultBaseUrl }
+        val url = if (preset.needsKey || preset.kind == ApiKind.FIREBASE_AI) preset.defaultBaseUrl else ui.baseUrl.text.toString().trim().ifBlank { preset.defaultBaseUrl }
         if (!Endpoints.secure(url)) {
             ui.baseUrlLayout.error = "Use an HTTPS address with a trusted certificate."
             return null
@@ -107,7 +134,13 @@ class ModelEditActivity : AppCompatActivity() {
         ui.baseUrlLayout.error = null
         val key = if (preset.needsKey || preset.id == "custom") ui.apiKey.text.toString().trim() else ""
         // Gemini picks its own model when the field is left empty or says "auto".
-        val model = ui.model.text.toString().trim().ifBlank { if (preset.id == "gemini") GeminiModels.AUTO else "" }
+        val model = ui.model.text.toString().trim().ifBlank {
+            when (preset.id) {
+                "gemini" -> GeminiModels.AUTO
+                "firebase_gemini" -> "gemini-4-hydrogen"
+                else -> ""
+            }
+        }
         if (preset.needsKey && key.isBlank()) { ui.apiKeyLayout.error = getString(R.string.paste_api_key); return null }
         if (model.isBlank()) { ui.model.error = getString(R.string.enter_model_id); return null }
         return ModelProfile(
@@ -117,7 +150,7 @@ class ModelEditActivity : AppCompatActivity() {
             baseUrl = url,
             apiKey = key,
             model = model,
-            effort = ui.effortChips.selectedTag ?: "medium",
+            effort = ui.effortChips.selectedTag ?: "low",
         )
     }
 
@@ -177,6 +210,7 @@ class ModelEditActivity : AppCompatActivity() {
         )
         private val HINTS = mapOf(
             "anthropic" to R.string.help_anthropic,
+            "firebase_gemini" to R.string.help_firebase_gemini,
             "openai" to R.string.help_openai,
             "lmstudio" to R.string.help_lmstudio,
             "ollama" to R.string.help_ollama,
@@ -184,6 +218,43 @@ class ModelEditActivity : AppCompatActivity() {
             "gemini" to R.string.help_gemini,
             "groq" to R.string.help_groq,
             "custom" to R.string.help_custom,
+        )
+        private val QUICK_MODELS = mapOf(
+            "firebase_gemini" to listOf(
+                "Hydrogen · Fast" to "gemini-4-hydrogen",
+                "Flash-Lite · Instant" to "gemini-3.5-flash-lite",
+                "3.8 Flash" to "gemini-3.8-flash",
+            ),
+            "gemini" to listOf(
+                "Hydrogen · Fast" to "gemini-4-hydrogen",
+                "Helium · Light" to "gemini-helium",
+                "Neon" to "gemini-4-neon",
+                "Carbon" to "gemini-4-carbon",
+                "3.8 Flash" to "gemini-3.8-flash",
+                "Auto" to "auto",
+            ),
+            "openai" to listOf(
+                "GPT-6.1 Terra · Control" to "gpt-6.1-terra",
+                "GPT-6.2 Sol" to "gpt-6.2-sol",
+                "GPT-6 Luna · Fast" to "gpt-6-luna",
+                "GPT-6.3 Astra" to "gpt-6.3-astra",
+            ),
+            "anthropic" to listOf(
+                "Sonnet 5.5 · Fast" to "claude-sonnet-5-5",
+                "Haiku 5.5 · Instant" to "claude-haiku-5-5",
+                "Opus 5.5" to "claude-opus-5-5",
+                "Fable 5.2" to "claude-fable-5-2",
+            ),
+            "groq" to listOf(
+                "GPT-OSS 120B" to "openai/gpt-oss-120b",
+                "GPT-OSS 20B · Fast" to "openai/gpt-oss-20b",
+                "Qwen 3.8 27B" to "qwen/qwen3.8-27b",
+            ),
+            "openrouter" to listOf(
+                "Gemini 4 Hydrogen" to "google/gemini-4-hydrogen",
+                "GPT-6.1 Terra" to "openai/gpt-6.1-terra",
+                "Claude Sonnet 5.5" to "anthropic/claude-sonnet-5.5",
+            ),
         )
     }
 }

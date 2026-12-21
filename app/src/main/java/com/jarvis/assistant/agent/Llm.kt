@@ -67,6 +67,7 @@ object Llm {
         return when (config.preset.kind) {
             ApiKind.ANTHROPIC -> AnthropicSession(config, system, tools)
             ApiKind.OPENAI_COMPATIBLE -> OpenAiCompatibleSession(config, system, tools)
+            ApiKind.FIREBASE_AI -> FirebaseAiSession(config, system, tools)
         }
     }
 }

@@ -42,14 +42,24 @@ object GeminiModels {
         )
         .firstOrNull()
 
-    private fun version(id: String): Double =
-        Regex("""^gemini-(\d+(?:\.\d+)?)""").find(id)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+    private fun version(id: String): Double {
+        Regex("""^gemini-(\d+(?:\.\d+)?)""").find(id)?.groupValues?.get(1)?.toDoubleOrNull()?.let { return it }
+        return when {
+            id == "gemini-hydrogen" || id.startsWith("gemini-hydrogen-") -> 4.0
+            id == "gemini-helium" || id.startsWith("gemini-helium-") -> 4.0
+            id == "gemini-neon" || id.startsWith("gemini-neon-") -> 4.0
+            id == "gemini-carbon" || id.startsWith("gemini-carbon-") -> 4.0
+            else -> 0.0
+        }
+    }
 
     private fun tier(id: String): Int = when {
-        "flash-lite" in id -> 2
-        "flash" in id -> 0
-        "pro" in id -> 1
-        else -> 3
+        "hydrogen" in id -> 0
+        "flash-lite" in id -> 4
+        "helium" in id || "flash" in id -> 1
+        "neon" in id || "pro" in id -> 2
+        "carbon" in id -> 3
+        else -> 5
     }
 
     /** Resolved models per key, so the list is fetched once every few hours, not on every request. */

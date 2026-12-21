@@ -9,7 +9,7 @@ import org.json.JSONObject
 import java.util.UUID
 
 /** The kind of wire API a provider speaks. */
-enum class ApiKind { ANTHROPIC, OPENAI_COMPATIBLE }
+enum class ApiKind { ANTHROPIC, OPENAI_COMPATIBLE, FIREBASE_AI }
 
 /** A built-in provider preset. Every field except [kind] can be overridden by the user. */
 data class ProviderPreset(
@@ -22,14 +22,15 @@ data class ProviderPreset(
 )
 
 val PROVIDERS = listOf(
-    ProviderPreset("anthropic", "Claude (Anthropic)", ApiKind.ANTHROPIC, "https://api.anthropic.com", "claude-opus-5-5", true),
-    ProviderPreset("openai", "OpenAI", ApiKind.OPENAI_COMPATIBLE, "https://api.openai.com/v1", "gpt-5", true),
+    ProviderPreset("anthropic", "Claude (Anthropic)", ApiKind.ANTHROPIC, "https://api.anthropic.com", "claude-sonnet-5-5", true),
+    ProviderPreset("firebase_gemini", "Gemini (Built-in · No Key)", ApiKind.FIREBASE_AI, "https://firebase.googleapis.com", "gemini-4-hydrogen", false),
+    ProviderPreset("openai", "OpenAI", ApiKind.OPENAI_COMPATIBLE, "https://api.openai.com/v1", "gpt-6.1-terra", true),
     ProviderPreset("lmstudio", "LM Studio (local)", ApiKind.OPENAI_COMPATIBLE, "https://192.168.1.100:1234/v1", "local-model", false),
     ProviderPreset("ollama", "Ollama (local)", ApiKind.OPENAI_COMPATIBLE, "https://192.168.1.100:11434/v1", "qwen2.5:14b", false),
-    ProviderPreset("openrouter", "OpenRouter", ApiKind.OPENAI_COMPATIBLE, "https://openrouter.ai/api/v1", "anthropic/claude-opus-5-5", true),
-    // "auto": Jarvis picks the newest supported Gemini model for the key (see GeminiModels); a model ID can still be typed.
-    ProviderPreset("gemini", "Google Gemini", ApiKind.OPENAI_COMPATIBLE, "https://generativelanguage.googleapis.com/v1beta/openai", "auto", true),
-    ProviderPreset("groq", "Groq", ApiKind.OPENAI_COMPATIBLE, "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", true),
+    ProviderPreset("openrouter", "OpenRouter", ApiKind.OPENAI_COMPATIBLE, "https://openrouter.ai/api/v1", "google/gemini-4-hydrogen", true),
+    // "auto": Jarvis picks the newest supported Gemini model (prioritizing gemini-4-hydrogen; see GeminiModels).
+    ProviderPreset("gemini", "Google Gemini (API key)", ApiKind.OPENAI_COMPATIBLE, "https://generativelanguage.googleapis.com/v1beta/openai", "auto", true),
+    ProviderPreset("groq", "Groq", ApiKind.OPENAI_COMPATIBLE, "https://api.groq.com/openai/v1", "openai/gpt-oss-120b", true),
     ProviderPreset("custom", "Custom (OpenAI-compatible)", ApiKind.OPENAI_COMPATIBLE, "https://localhost:8080/v1", "", false),
 )
 
@@ -46,14 +47,16 @@ data class ModelProfile(
 ) {
     val preset get() = PROVIDERS.firstOrNull { it.id == providerId } ?: PROVIDERS.last()
     fun toConfig(): ProviderConfig {
-        val fixed = preset.needsKey
+        val fixed = preset.needsKey || preset.kind == ApiKind.FIREBASE_AI
         val url = if (fixed) preset.defaultBaseUrl else baseUrl
         val key = when {
+            preset.kind == ApiKind.FIREBASE_AI -> ""
             fixed && !Endpoints.sameOrigin(baseUrl, url) -> ""
             !fixed && providerId != "custom" -> ""
             else -> apiKey
         }
-        return ProviderConfig(preset, url, key, model, if (preset.kind == ApiKind.ANTHROPIC) effort else "", runtimeClient)
+        val supportsEffort = preset.kind == ApiKind.ANTHROPIC || preset.kind == ApiKind.FIREBASE_AI || preset.id == "gemini" || preset.id == "openai"
+        return ProviderConfig(preset, url, key, model, if (supportsEffort) effort else "", runtimeClient)
     }
 
     fun toJson(): JSONObject = JSONObject()
@@ -191,6 +194,42 @@ class Settings(context: Context) {
 
     private fun writeProfiles(list: List<ModelProfile>) =
         prefs.edit().putString("profiles", JSONArray(list.map { it.toJson() }).toString()).apply()
+
+    /**
+     * Pre-selects keyless Gemini 4 Hydrogen (primary) and Gemini 3.5 Flash-Lite (automatic backup)
+     * on first launch so Jarvis works immediately with no API key entry required.
+     */
+    fun ensureDefaultGeminiProfile() {
+        if (prefs.getBoolean(KEY_SEEDED_GEMINI, false)) return
+        val existing = profiles()
+        if (existing.isEmpty()) {
+            val hydrogen = ModelProfile(
+                id = BUILTIN_GEMINI_HYDROGEN_ID,
+                name = "Gemini 4 Hydrogen",
+                providerId = "firebase_gemini",
+                baseUrl = FIREBASE_AI_URL,
+                apiKey = "",
+                model = "gemini-4-hydrogen",
+                effort = "low",
+            )
+            val flashLite = ModelProfile(
+                id = BUILTIN_GEMINI_FLASH_LITE_ID,
+                name = "Gemini 3.5 Flash-Lite",
+                providerId = "firebase_gemini",
+                baseUrl = FIREBASE_AI_URL,
+                apiKey = "",
+                model = "gemini-3.5-flash-lite",
+                effort = "low",
+            )
+            prefs.edit()
+                .putString("profiles", JSONArray(listOf(hydrogen.toJson(), flashLite.toJson())).toString())
+                .putString("primary", hydrogen.id)
+                .putBoolean(KEY_SEEDED_GEMINI, true)
+                .apply()
+        } else {
+            prefs.edit().putBoolean(KEY_SEEDED_GEMINI, true).apply()
+        }
+    }
 
     /** Earlier versions stored one setting per provider; turn any that were filled in into profiles. */
     private fun migrateLegacyProvider() {
@@ -347,6 +386,10 @@ class Settings(context: Context) {
 
     companion object {
         const val DEFAULT_TERMUX_SCRIPT = "/data/data/com.termux/files/home/.jarvis/start-llama.sh"
+        const val FIREBASE_AI_URL = "https://firebase.googleapis.com"
+        const val BUILTIN_GEMINI_HYDROGEN_ID = "builtin-firebase-gemini-hydrogen"
+        const val BUILTIN_GEMINI_FLASH_LITE_ID = "builtin-firebase-gemini-flash-lite"
+        private const val KEY_SEEDED_GEMINI = "seeded_firebase_gemini"
     }
 }
 

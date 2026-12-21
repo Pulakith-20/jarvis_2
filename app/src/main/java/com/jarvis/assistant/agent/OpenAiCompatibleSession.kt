@@ -36,7 +36,7 @@ class OpenAiCompatibleSession(
     // One shared client (connection pool and threads); only the timeouts differ per session.
     private val http = (config.runtimeClient ?: SHARED_CLIENT).newBuilder()
         .followRedirects(false)
-        .connectTimeout(if (onPhone) 3 else 20, TimeUnit.SECONDS)
+        .connectTimeout(if (onPhone) 3 else 8, TimeUnit.SECONDS)
         .readTimeout(
             when {
                 onPhone && withTools -> 240L // a phone-control prompt is long and the phone's model is slow
@@ -146,18 +146,22 @@ class OpenAiCompatibleSession(
         return AssistantTurn(message.optString("content", "").takeUnless { message.isNull("content") } ?: "", calls, note)
     }
 
-    private fun buildBody(stream: Boolean): JSONObject = JSONObject()
+    private fun buildBody(stream: Boolean, includeReasoning: Boolean = true): JSONObject = JSONObject()
         .put("model", model)
         .put("messages", JSONArray(trimmedHistory()))
         .apply {
-            // Only the small model on this phone gets a cap. Cloud models had none in the first versions, and Gemini 2.5
-            // counts its thinking against the cap: 512 tokens were often all spent thinking, leaving an empty reply or
-            // "Response was cut off" instead of the next action.
+            // Only the small model on this phone gets a cap. Cloud models had none in the first versions, and Gemini
+            // counts its thinking against the cap.
             if (onPhone) put("max_tokens", maxTokens())
             if (stream) put("stream", true)
             if (tools.length() > 0) {
                 put("tools", tools)
                 put("tool_choice", "auto")
+            }
+            if (includeReasoning && !onPhone) {
+                resolveReasoningEffort(config.preset.id, model, config.effort, withTools)?.let {
+                    put("reasoning_effort", it)
+                }
             }
             if (onPhone) {
                 // llama.cpp options: reuse the cached start of the prompt, and answer steadily instead of creatively.
@@ -214,10 +218,11 @@ class OpenAiCompatibleSession(
         // A model that hit its limit earlier (today's allowance, or this minute's) is skipped, not asked again.
         else if (gemini && GeminiModels.isLimited(config, model)) runCatching { GeminiModels.alternative(http, config, model) }.getOrNull()?.let { model = it }
         var retried = false
+        var droppedReasoning = false
         var switches = 0
         var waits = 0
         while (true) {
-            val bodyText = buildBody(stream).toString()
+            val bodyText = buildBody(stream, includeReasoning = !droppedReasoning).toString()
             Log.i("JarvisTiming", "request provider=${config.preset.label} model=$model stream=$stream local=$onPhone promptChars=${bodyText.length}")
             val request = Request.Builder()
                 .url(config.baseUrl.trimEnd('/') + "/chat/completions")
@@ -229,6 +234,15 @@ class OpenAiCompatibleSession(
             activeCall.set(call)
             if (cancelled.get()) call.cancel()
             val response = call.execute()
+            if (response.code == 400 && !droppedReasoning && !onPhone) {
+                val errBody = runCatching { response.peekBody(8 * 1024).string() }.getOrDefault("")
+                if ("reasoning_effort" in errBody || "thinking" in errBody) {
+                    response.close()
+                    Log.w("JarvisAPI", "Model $model rejected reasoning_effort; retrying without it")
+                    droppedReasoning = true
+                    continue
+                }
+            }
             if (response.code == 404 && gemini && !retried) {
                 val retired = model
                 GeminiModels.forget(config)
@@ -312,14 +326,42 @@ class OpenAiCompatibleSession(
     }
 
     companion object {
-        private const val KEEP_FULL_OBSERVATIONS = 3
+        // Keep the 2 latest screens in full (cuts prompt tokens on multi-step tasks for faster turns).
+        private const val KEEP_FULL_OBSERVATIONS = 2
         /** How many other Gemini models to try when one hits its limit. */
         private const val MAX_MODEL_SWITCHES = 3
         /** The longest wait for a per-minute limit before giving up; the user is waiting for an answer. */
         private const val MAX_RATE_WAIT_MS = 30_000L
         private const val DEFAULT_RATE_WAIT_MS = 10_000L
         const val SCREEN_MARKER = "=== SCREEN"
-        private val SHARED_CLIENT: OkHttpClient by lazy { OkHttpClient.Builder().build() }
+        private val SHARED_CLIENT: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectionPool(okhttp3.ConnectionPool(5, 5, TimeUnit.MINUTES))
+                .build()
+        }
+
+        /**
+         * Maps the user's effort choice to OpenAI-compatible `reasoning_effort`.
+         * Gemini 4 Hydrogen defaults to `high` thinking when omitted, which makes phone-control steps noticeably slower;
+         * explicitly sending `low` (or the user's chosen tier) dramatically cuts step latency.
+         */
+        fun resolveReasoningEffort(providerId: String, model: String, effort: String, isAgent: Boolean): String? {
+            val m = model.lowercase()
+            val supports = when (providerId) {
+                "gemini" -> m.contains("gemini-4") || m.contains("hydrogen") || m.contains("helium") ||
+                    m.contains("neon") || m.contains("carbon") || m.startsWith("gemini-3") || m.startsWith("gemini-2.5")
+                "openai" -> m.startsWith("gpt-6") || m.startsWith("gpt-5") ||
+                    m.startsWith("o1") || m.startsWith("o3") || m.startsWith("o4")
+                else -> false
+            }
+            if (!supports) return null
+            val chosen = effort.lowercase().ifBlank { if (isAgent) "low" else "" }
+            return when (chosen) {
+                "low", "medium", "high", "xhigh" -> chosen
+                "max" -> "xhigh"
+                else -> null
+            }
+        }
 
         /** The OpenAI "tools" array for [specs]. Also used to warm the local model's prompt cache. */
         fun toolsJson(specs: List<ToolSpec>): JSONArray = JSONArray().apply {

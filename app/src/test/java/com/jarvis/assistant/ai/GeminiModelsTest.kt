@@ -37,4 +37,38 @@ class GeminiModelsTest {
         assertTrue(GeminiModels.isAuto(""))
         assertTrue(GeminiModels.isAuto("Auto"))
     }
+
+    @Test
+    fun picksGeminiHydrogenFirstAmongLatestModels() {
+        val ids = listOf(
+            "models/gemini-3.8-flash",
+            "models/gemini-4-carbon",
+            "models/gemini-4-neon",
+            "models/gemini-helium",
+            "models/gemini-4-hydrogen",
+            "models/gemini-live-1",
+            "models/gemini-live-duplex-1",
+        )
+        assertEquals("gemini-4-hydrogen", GeminiModels.pick(ids))
+        assertEquals("gemini-hydrogen", GeminiModels.pick(listOf("gemini-3.8-flash", "gemini-hydrogen")))
+    }
+
+    @Test
+    fun reasoningEffortDefaultsToLowForFastAgentTurns() {
+        assertEquals(
+            "low",
+            com.jarvis.assistant.agent.OpenAiCompatibleSession.resolveReasoningEffort("gemini", "gemini-4-hydrogen", "", isAgent = true),
+        )
+        assertEquals(
+            "xhigh",
+            com.jarvis.assistant.agent.OpenAiCompatibleSession.resolveReasoningEffort("gemini", "gemini-4-hydrogen", "max", isAgent = true),
+        )
+        assertEquals(
+            "low",
+            com.jarvis.assistant.agent.OpenAiCompatibleSession.resolveReasoningEffort("openai", "gpt-6.1-terra", "low", isAgent = true),
+        )
+        assertNull(
+            com.jarvis.assistant.agent.OpenAiCompatibleSession.resolveReasoningEffort("ollama", "qwen2.5:14b", "low", isAgent = true),
+        )
+    }
 }

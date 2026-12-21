@@ -31,6 +31,7 @@ import java.util.concurrent.TimeUnit
 class JarvisAccessibilityService : AccessibilityService() {
 
     @Volatile private var snapshot: ScreenSnapshot? = null
+    @Volatile private var lastScreenEventAt: Long = 0L
 
     private data class ReviewedClick(val node: AccessibilityNodeInfo, val clicked: CountDownLatch = CountDownLatch(1))
     @Volatile private var review: ReviewedClick? = null
@@ -73,14 +74,21 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val type = event?.eventType ?: return
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+            type == AccessibilityEvent.TYPE_WINDOWS_CHANGED
+        ) {
+            lastScreenEventAt = SystemClock.elapsedRealtime()
+        }
         // A new screen or app: the bubble hides inside Jarvis and shows elsewhere.
-        if ((event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) &&
+        if ((type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) &&
             Settings(this).showBubble) {
             val app = foregroundApp()
             if (app != null && app != bubble.foreground) { bubble.foreground = app; bubble.refresh() }
         }
         val pending = review ?: return
-        if (event?.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
+        if (type == AccessibilityEvent.TYPE_VIEW_CLICKED &&
             event.windowId == pending.node.windowId && event.source == pending.node) pending.clicked.countDown()
     }
     override fun onInterrupt() = Unit
@@ -109,6 +117,54 @@ class JarvisAccessibilityService : AccessibilityService() {
     fun readScreen(maxElements: Int = 300): ScreenSnapshot {
         requireUnlocked()
         return ScreenReader.capture(this, maxElements).also { snapshot = it }
+    }
+
+    fun lastSnapshotHash(): Int = snapshot?.contentHash ?: 0
+    fun lastForegroundPackage(): String? = snapshot?.foregroundPackage
+
+    /**
+     * Event-driven screen settle wait (inspired by continuous streaming agents): returns as soon as the UI changes
+     * and stays quiet for [settleMs], instead of blindly sleeping 900ms–2500ms after every single action.
+     */
+    fun waitForScreenChange(
+        previousHash: Int,
+        previousPackage: String?,
+        actionStartedAt: Long,
+        minWaitMs: Long,
+        maxWaitMs: Long,
+        settleMs: Long,
+        waitForPackageChange: Boolean = false,
+        isCancelled: () -> Boolean = { false },
+    ): Long {
+        val started = SystemClock.elapsedRealtime()
+        val deadline = started + maxWaitMs
+        var sawChange = false
+        var lastChangeAt = started
+        if (minWaitMs > 0) Thread.sleep(minWaitMs)
+        while (SystemClock.elapsedRealtime() < deadline && !isCancelled()) {
+            val now = SystemClock.elapsedRealtime()
+            val pkg = foregroundApp()
+            if (waitForPackageChange && pkg != null && pkg != previousPackage) {
+                sawChange = true
+                lastChangeAt = maxOf(lastChangeAt, lastScreenEventAt)
+            } else if (!waitForPackageChange && lastScreenEventAt > actionStartedAt) {
+                if (!sawChange || lastScreenEventAt > lastChangeAt) {
+                    sawChange = true
+                    lastChangeAt = lastScreenEventAt
+                }
+            }
+            if (sawChange && now - lastChangeAt >= settleMs) break
+            // Even without an event, check if the snapshot hash actually changed partway through.
+            if (!sawChange && !waitForPackageChange && now - started >= minWaitMs + 140L) {
+                val cur = runCatching { ScreenReader.capture(this, 80) }.getOrNull()
+                if (cur != null && cur.contentHash != previousHash) {
+                    sawChange = true
+                    lastChangeAt = now
+                }
+            }
+            Thread.sleep(40)
+        }
+        return SystemClock.elapsedRealtime() - started
     }
 
     private fun element(id: Int): AccessibilityNodeInfo {
@@ -333,6 +389,16 @@ class JarvisAccessibilityService : AccessibilityService() {
         // Accessibility services are allowed to start activities from the background.
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED))
         return "Opened ${match.first} (${match.second})."
+    }
+
+    /** Opens a safe http/https URL directly (faster than opening Chrome and typing in the address bar). */
+    fun openUrl(url: String): String {
+        val trimmed = url.trim()
+        val uri = android.net.Uri.parse(if ("://" in trimmed) trimmed else "https://$trimmed")
+        val scheme = uri.scheme?.lowercase()
+        if (scheme != "https" && scheme != "http") return "Only http and https URLs can be opened."
+        if (uri.host.isNullOrBlank()) return "Invalid URL."
+        return if (launch(Intent(Intent.ACTION_VIEW, uri))) "Opened ${uri.host}." else "Could not open that URL."
     }
 
     /** Starts [intent] from the background (accessibility services are allowed to). False if nothing can handle it. */

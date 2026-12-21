@@ -4,8 +4,13 @@ package com.jarvis.assistant.voice
  * Turns streamed text into pieces that are good to speak: whole sentences, never half of one, and not so short that the
  * voice stutters. Markdown marks are removed because they would be read aloud. Pure logic.
  */
-class SentenceChunker(private val minLength: Int = 24, private val maxLength: Int = 240) {
+class SentenceChunker(
+    private val minLength: Int = 24,
+    private val maxLength: Int = 240,
+    private val firstMinLength: Int = 12,
+) {
     private val buf = StringBuilder()
+    private var emittedAny = false
 
     /** Adds streamed text; returns the complete pieces that are ready to speak now. */
     fun feed(delta: String): List<String> {
@@ -15,7 +20,7 @@ class SentenceChunker(private val minLength: Int = 24, private val maxLength: In
             val cut = nextCut() ?: break
             val piece = clean(buf.substring(0, cut))
             buf.delete(0, cut)
-            if (piece.isNotEmpty()) out += piece
+            if (piece.isNotEmpty()) { out += piece; emittedAny = true }
         }
         return out
     }
@@ -24,22 +29,24 @@ class SentenceChunker(private val minLength: Int = 24, private val maxLength: In
     fun flush(): String? {
         val piece = clean(buf.toString())
         buf.setLength(0)
+        if (piece.isNotEmpty()) emittedAny = true
         return piece.ifEmpty { null }
     }
 
     private fun isEnd(c: Char) = c == '.' || c == '!' || c == '?' || c == '।' || c == '\n'
 
     private fun nextCut(): Int? {
+        val needed = if (emittedAny) minLength else minOf(minLength, firstMinLength)
         // a sentence end followed by whitespace (so "3.5" and "e.g." are not cut), once the piece is long enough
         for (i in buf.indices) {
             if (!isEnd(buf[i])) continue
             val after = buf.getOrNull(i + 1) ?: break // the next character has not arrived yet
             if (!after.isWhitespace() && buf[i] != '\n') continue
-            if (clean(buf.substring(0, i + 1)).length >= minLength || buf[i] == '\n' && i + 1 >= minLength) return i + 1
+            if (clean(buf.substring(0, i + 1)).length >= needed || buf[i] == '\n' && i + 1 >= needed) return i + 1
         }
         if (buf.length > maxLength) {
             // a very long sentence: cut at the last comma or space instead of making the user wait
-            val at = (maxLength downTo minLength).firstOrNull { buf[it] == ',' || buf[it] == ';' } ?: (maxLength downTo minLength).firstOrNull { buf[it] == ' ' }
+            val at = (maxLength downTo needed).firstOrNull { buf[it] == ',' || buf[it] == ';' } ?: (maxLength downTo needed).firstOrNull { buf[it] == ' ' }
             if (at != null) return at + 1
         }
         return null

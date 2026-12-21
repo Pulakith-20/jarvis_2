@@ -7,6 +7,7 @@ import androidx.core.view.ViewCompat
 import androidx.fragment.app.Fragment
 import com.jarvis.assistant.R
 import com.jarvis.assistant.Settings
+import com.jarvis.assistant.ai.configureAppCheck
 import com.jarvis.assistant.databinding.ActivityMainBinding
 
 /** Home / Models / Settings, switched with the bottom bar. */
@@ -16,7 +17,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Must run before any UI, ViewModel, or Firebase AI operations and pass the launch intent.
+        configureAppCheck(this, intent)
         val settings = Settings(this)
+        settings.ensureDefaultGeminiProfile()
         if (!settings.onboarded) {
             startActivity(Intent(this, OnboardingActivity::class.java))
             finish()

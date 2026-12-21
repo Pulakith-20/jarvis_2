@@ -68,6 +68,10 @@ internal class AnthropicTransport(private val key: String, client: OkHttpClient 
 
     companion object {
         const val ORIGIN = "https://api.anthropic.com"
-        private val defaultClient = OkHttpClient.Builder().readTimeout(120, TimeUnit.SECONDS).build()
+        private val defaultClient = OkHttpClient.Builder()
+            .connectionPool(okhttp3.ConnectionPool(5, 5, TimeUnit.MINUTES))
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .build()
     }
 }

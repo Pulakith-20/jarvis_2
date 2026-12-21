@@ -127,7 +127,7 @@
     <string name="models_title">Models</string>
     <string name="models_intro">Jarvis uses your primary model (★). Tap a model to edit it or make it primary.</string>
     <string name="no_models">No models yet</string>
-    <string name="no_models_hint">Add Claude, OpenAI, or a model running on your own computer with LM Studio or Ollama.</string>
+    <string name="no_models_hint">Add built-in Gemini (no key needed), Claude, OpenAI, or a local model with LM Studio or Ollama.</string>
     <string name="add_model">Add model</string>
     <string name="use_backup_models">Use backup models</string>
     <string name="backup_models_hint">If the primary model can\'t be reached (offline, out of credit, server down), Jarvis carries on with your other models, top to bottom.</string>
@@ -142,8 +142,9 @@
     <string name="connection">Connection</string>
     <string name="model_name_hint">Name (shown in the app)</string>
     <string name="model_id">Model ID</string>
-    <string name="effort_hint">Effort: lower is faster, higher is more careful</string>
-    <string name="effort_low">Low</string>
+    <string name="quick_models_hint">Latest fast models (tap to select)</string>
+    <string name="effort_hint">Thinking speed: Low is fastest for voice phone control</string>
+    <string name="effort_low">Low (Fast)</string>
     <string name="effort_medium">Medium</string>
     <string name="effort_high">High</string>
     <string name="effort_xhigh">X-High</string>
@@ -158,13 +159,14 @@
     <string name="test_ok">✓ Connected. %1$s replied: “%2$s”</string>
     <string name="delete_model_title">Delete %1$s?</string>
     <string name="delete_model_message">Jarvis will stop using this model.</string>
-    <string name="help_anthropic">Get an API key at console.anthropic.com → API Keys. Low effort makes phone tasks noticeably faster.</string>
-    <string name="help_openai">Get an API key at platform.openai.com → API keys. Use any model that supports tool calling.</string>
+    <string name="help_anthropic">Get an API key at console.anthropic.com → API Keys. Sonnet 5.5 or Haiku 5.5 with Low effort runs phone tasks fastest.</string>
+    <string name="help_openai">Get an API key at platform.openai.com → API keys. GPT-6.1 Terra is built for fast visual reasoning and precise control; GPT-6 Luna is fastest for simple tasks.</string>
     <string name="help_lmstudio">On your computer: open LM Studio → Developer → start the server and turn on \"Serve on Local Network\". Enter your computer\'s IP address below and load a model that supports tool calling (e.g. Qwen).</string>
     <string name="help_ollama">On your computer, start Ollama with OLLAMA_HOST=0.0.0.0 so the phone can reach it, then enter your computer\'s IP address below. Use a model that supports tool calling.</string>
-    <string name="help_openrouter">Get an API key at openrouter.ai/keys. Use any model ID listed on the site.</string>
-    <string name="help_gemini">Get an API key at aistudio.google.com → Get API key. Leave the model as auto and Jarvis picks the newest supported Gemini model for your key, or type a model ID to choose one yourself.</string>
-    <string name="help_groq">Get an API key at console.groq.com/keys.</string>
+    <string name="help_openrouter">Get an API key at openrouter.ai/keys. Tap a preset above (e.g. google/gemini-4-hydrogen) or enter any model ID.</string>
+    <string name="help_firebase_gemini">Built-in Gemini connects automatically with no API key required. Uses Gemini 4 Hydrogen (Low thinking) with instant Gemini 3.5 Flash-Lite backup.</string>
+    <string name="help_gemini">Get an API key at aistudio.google.com → Get API key. Auto picks Gemini 4 Hydrogen (gemini-4-hydrogen) first when available. Set Thinking speed to Low for ultra-fast phone control.</string>
+    <string name="help_groq">Get an API key at console.groq.com/keys. Groq LPUs run openai/gpt-oss-120b, openai/gpt-oss-20b, and qwen/qwen3.8-27b at ultra-low latency.</string>
     <string name="help_custom">Any server with an OpenAI-compatible /chat/completions endpoint and tool calling.</string>
     <string name="skip_for_now">Skip for now</string>
     <string name="skip_activation">Go to the app without activating</string>
@@ -186,7 +188,7 @@
     <string name="ob_dl_body">Three downloads that run entirely on your phone: the \"Hey Jarvis\" listener, speech recognition for your commands, and Kokoro, a natural-sounding voice. Use Wi-Fi if you can. You can carry on while they download.</string>
     <string name="download_all">Download all (175 MB)</string>
     <string name="ob_model_title">Connect my brain</string>
-    <string name="ob_model_body_none">Choose the AI that does the thinking: Claude, OpenAI, or a model on your own computer with LM Studio or Ollama. You can add more later and pick a primary one.</string>
+    <string name="ob_model_body_none">Built-in Gemini needs no API key. You can also add Claude, OpenAI, or a local model with LM Studio or Ollama.</string>
     <string name="ob_model_body">I\'ll think with %1$s. You can add more models and change the primary one on the Models page.</string>
     <string name="ob_done_title">All systems online</string>
     <string name="ob_done_body">Say \"Hey Jarvis\" any time, or tap the mic in the app. Try: \"Hey Jarvis, message my wife on WhatsApp and tell her I love her.\"</string>

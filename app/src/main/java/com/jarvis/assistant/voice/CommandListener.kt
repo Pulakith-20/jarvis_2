@@ -15,6 +15,10 @@ import com.jarvis.assistant.tasks.TaskControl
 class CommandListener(private val context: Context) {
     private var recognizer: SpeechRecognizer? = null
 
+    /** Live words heard so far (for the Dynamic Island while Google's recognizer listens). */
+    @Volatile var partialText: String = ""
+        private set
+
     fun listen(onResult: (String?) -> Unit) = listen(null, onResult)
 
     /**
@@ -23,6 +27,7 @@ class CommandListener(private val context: Context) {
      */
     fun listen(language: String?, onResult: (String?) -> Unit) {
         cancel()
+        partialText = ""
         if (!SpeechRecognizer.isRecognitionAvailable(context)) { onResult(null); return }
         val r = SpeechRecognizer.createSpeechRecognizer(context)
         recognizer = r
@@ -30,6 +35,7 @@ class CommandListener(private val context: Context) {
         fun deliver(text: String?) {
             if (delivered) return
             delivered = true
+            partialText = ""
             r.destroy()
             if (recognizer === r) recognizer = null
             onResult(text)
@@ -50,12 +56,17 @@ class CommandListener(private val context: Context) {
             override fun onRmsChanged(rmsdB: Float) = Unit
             override fun onBufferReceived(buffer: ByteArray?) = Unit
             override fun onEndOfSpeech() = Unit
-            override fun onPartialResults(partialResults: Bundle?) = Unit
+            override fun onPartialResults(partialResults: Bundle?) {
+                val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                if (text.isNotBlank()) partialText = text
+            }
             override fun onEvent(eventType: Int, params: Bundle?) = Unit
         })
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 7)
+            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 400L)
             // The same pause as offline listening: a breath between the steps of one request doesn't end it.
             .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, VoiceInput.END_OF_SPEECH_MS)
             .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, VoiceInput.END_OF_SPEECH_MS)
@@ -67,6 +78,7 @@ class CommandListener(private val context: Context) {
     }
 
     fun cancel() {
+        partialText = ""
         recognizer?.destroy()
         recognizer = null
     }

@@ -13,6 +13,7 @@ class ScreenSnapshot(
     val elements: Map<Int, AccessibilityNodeInfo>,
     val foregroundPackage: String?,
     val windowId: Int? = null,
+    val contentHash: Int = text.hashCode(),
 )
 
 object ScreenReader {
@@ -46,7 +47,8 @@ object ScreenReader {
             walk(root, 0, elements, out, screen, maxElements)
         }
         if (elements.size >= maxElements) out.append("(more elements not shown; scroll or use look_at_screen)\n")
-        return ScreenSnapshot(out.toString(), elements, foreground, app?.first?.id)
+        val text = out.toString()
+        return ScreenSnapshot(text, elements, foreground, app?.first?.id, text.hashCode())
     }
 
     private fun windowType(type: Int) = when (type) {
@@ -67,13 +69,13 @@ object ScreenReader {
     ) {
         if (depth >= 60 || elements.size >= maxElements || !node.isVisibleToUser || sensitive(node)) return
         val bounds = Rect().also { node.getBoundsInScreen(it) }
-        if (!Rect.intersects(bounds, screen)) return
+        if (bounds.isEmpty || !Rect.intersects(bounds, screen)) return
 
         val text = node.text?.toString()?.clean()
         val desc = node.contentDescription?.toString()?.clean()
         val hint = node.hintText?.toString()?.clean()
-        val interesting = node.isClickable || node.isLongClickable || node.isEditable || node.isScrollable ||
-            node.isCheckable || !text.isNullOrBlank() || !desc.isNullOrBlank()
+        val interactive = node.isClickable || node.isLongClickable || node.isEditable || node.isScrollable || node.isCheckable
+        val interesting = interactive || !text.isNullOrBlank() || !desc.isNullOrBlank()
 
         var childDepth = depth
         if (interesting) {
@@ -89,14 +91,15 @@ object ScreenReader {
                 if (node.isFocused) add("focused")
                 if (!node.isEnabled) add("disabled")
             }
-            out.append("  ".repeat(depth.coerceAtMost(8)))
+            out.append("  ".repeat(depth.coerceAtMost(6)))
             out.append("[$id] ").append(node.className?.toString()?.substringAfterLast('.') ?: "View")
             if (!text.isNullOrBlank()) out.append(" \"").append(text).append('"')
             if (!desc.isNullOrBlank() && desc != text) out.append(" desc=\"").append(desc).append('"')
             if (!hint.isNullOrBlank() && hint != text) out.append(" hint=\"").append(hint).append('"')
             node.viewIdResourceName?.substringAfter(":id/")?.let { out.append(" id=").append(it) }
             if (flags.isNotEmpty()) out.append(" {").append(flags.joinToString(",")).append('}')
-            out.append(" @(").append(bounds.centerX()).append(',').append(bounds.centerY()).append(")\n")
+            if (interactive) out.append(" @(").append(bounds.centerX()).append(',').append(bounds.centerY()).append(')')
+            out.append('\n')
             childDepth = depth + 1
         }
         for (i in 0 until node.childCount) {

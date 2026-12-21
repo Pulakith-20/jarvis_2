@@ -59,6 +59,15 @@ class PhoneAgent(
     /** What was asked and answered just before, so follow-ups ("and tell her I'll be late") make sense. */
     private var earlier = ""
 
+    /** Mid-task voice steering notes (Skydive-style collaborative control): injected into the next step without restarting. */
+    private val steeringQueue = java.util.concurrent.ConcurrentLinkedQueue<String>()
+
+    /** Redirect or refine the running task on its next step without tearing down app navigation. */
+    fun steer(instruction: String) {
+        val t = instruction.trim()
+        if (t.isNotEmpty()) steeringQueue.add(t)
+    }
+
     /**
      * Carries out [task]. [conversation] holds the previous requests and replies in this conversation
      * (oldest first), used only to understand references like "her" or "that one".
@@ -138,10 +147,19 @@ class PhoneAgent(
         var outputs = emptyList<ToolOutput>()
         var nudges = 0
 
+        var lastStepMs: Long? = null
         for (step in 1..settings.maxSteps) {
             if (host.isCancelled) return Outcome.Done(AgentResult(false, "Okay, I stopped."))
-            host.status("Thinking with $name (step $step)…")
+            val timingTag = lastStepMs?.let { String.format(Locale.US, " · %.1fs", it / 1000.0) }.orEmpty()
+            host.status("Thinking with $name (step $step$timingTag)…")
             if (settings.aiMode == com.jarvis.assistant.ai.AiMode.OFFLINE && profile.runtimeClient == null) return Outcome.Done(AgentResult(false, "Offline mode is active."))
+            // Inject any live voice steering the user spoke while the previous step was running.
+            val steered = buildList { while (true) add(steeringQueue.poll() ?: break) }
+            if (steered.isNotEmpty()) {
+                val note = "USER UPDATE MID-TASK (follow this immediately): ${steered.joinToString("; ")}"
+                userText = if (userText == null) note else "$userText\n\n$note"
+                host.recordStep("Updated task instructions mid-flight.")
+            }
             val modelStartedAt = android.os.SystemClock.elapsedRealtime()
             val turn = try {
                 session.send(userText, outputs)
@@ -154,7 +172,8 @@ class PhoneAgent(
                 return if (e is RateLimited) Outcome.ModelFailed(e.message.orEmpty(), limited = true)
                 else Outcome.ModelFailed("$name: ${e.message?.take(200)}")
             }
-            Log.i(TAG, "step=$step model=${android.os.SystemClock.elapsedRealtime() - modelStartedAt}ms tool_calls=${turn.toolCalls.size}")
+            lastStepMs = android.os.SystemClock.elapsedRealtime() - modelStartedAt
+            Log.i(TAG, "step=$step model=${lastStepMs}ms tool_calls=${turn.toolCalls.size}")
             userText = null
             if (turn.stopNote != null && turn.toolCalls.isEmpty()) return Outcome.Done(AgentResult(false, turn.stopNote))
 
@@ -167,36 +186,55 @@ class PhoneAgent(
                 continue
             }
 
-            // Several actions at once (Gemini often does this): the first is done, the rest are left for after the new
-            // screen, because element ids change with every action. Rejecting them all used to loop until the steps ran out.
-            val first = turn.toolCalls.first()
-            val skipped = turn.toolCalls.drop(1).map {
-                ToolOutput(it.id, "Not done: one action at a time. Look at the new screen, then ask again if still needed.", isError = true)
-            }
+            // Skydive-style fast action chaining: cloud models can execute up to 3 compatible actions per roundtrip
+            // (e.g. tap a search field -> type_text with press_enter=true) without paying an extra model turn.
+            // Stops immediately on finish, ask_user, blocked sensitive action, error, or screen-replacing actions.
+            val maxBatch = if (compact) 1 else MAX_CHAINED_ACTIONS
+            val toRun = turn.toolCalls.take(maxBatch)
+            val deferred = turn.toolCalls.drop(maxBatch)
             val results = mutableListOf<ToolOutput>()
-            for (call in listOf(first)) {
+            var haltBatch = false
+            for ((idx, call) in toRun.withIndex()) {
+                if (haltBatch) {
+                    results += ToolOutput(call.id, "Skipped: previous action changed or paused the screen; check the new screen first.", isError = true)
+                    continue
+                }
                 if (call.name == "finish") {
                     return Outcome.Done(AgentResult(call.arguments.optBoolean("success", true), call.arguments.optString("summary", "Done.")))
                 }
                 if (host.isCancelled) return Outcome.Done(AgentResult(false, "Okay, I stopped."))
-                val output = execute(a11y, call)
+                val isLast = idx == toRun.lastIndex
+                val observeAfter = isLast || call.name in BATCH_STOPPERS
+                val output = execute(a11y, call, observeAfter = observeAfter)
                 if (output.text == SensitiveActions.MANUAL) return Outcome.Done(AgentResult(false, SensitiveActions.MANUAL))
                 results += output
                 actionLog += call.name
+                if (output.isError || output.text.startsWith("Blocked:") || call.name in BATCH_STOPPERS) {
+                    haltBatch = true
+                }
+            }
+            val skipped = deferred.map {
+                ToolOutput(it.id, "Not done: max $maxBatch chained actions per turn. Check the new screen and continue.", isError = true)
             }
             outputs = results + skipped
         }
         return Outcome.Done(AgentResult(false, "I ran out of steps before finishing. The task may be partly done."))
     }
 
-    private fun execute(a11y: JarvisAccessibilityService, call: ToolCall): ToolOutput {
+    private fun execute(a11y: JarvisAccessibilityService, call: ToolCall, observeAfter: Boolean = true): ToolOutput {
         val a = call.arguments
         host.status(describe(call))
         return try {
             val toolStartedAt = android.os.SystemClock.elapsedRealtime()
-            var settleMs = 900L
-            var waitMs = 0L
+            val prevHash = a11y.lastSnapshotHash()
+            val prevPkg = a11y.lastForegroundPackage()
+            var minWaitMs = 70L
+            var maxWaitMs = 680L
+            var settleMs = 110L
+            var waitForPkg = false
+            var fixedSleepMs = -1L
             var image: ByteArray? = null
+            var isError = false
             val message = when (call.name) {
                 "tap" -> {
                     val id = a.getInt("element_id")
@@ -204,7 +242,8 @@ class PhoneAgent(
                     val sensitive = SensitiveActions.needsConfirmation(label)
                     if (settings.confirmSensitive && sensitive && !userConfirmed) {
                         // Enforced here, not left to the model: nothing is sent, called or paid without a yes from the user.
-                        settleMs = 0
+                        maxWaitMs = 0
+                        isError = true
                         "Blocked: tapping \"$label\" would send, call, pay or delete something. First use ask_user to confirm " +
                             "with the user in one short question (who and what), then tap again if they say yes."
                     } else {
@@ -223,7 +262,8 @@ class PhoneAgent(
                     val label = a11y.labelAt(x, y)
                     // The same rule as tap: a Send, Call or Pay button under the point needs the user's yes first.
                     if (settings.confirmSensitive && SensitiveActions.needsConfirmation(label) && !userConfirmed) {
-                        settleMs = 0
+                        maxWaitMs = 0
+                        isError = true
                         "Blocked: that point is \"$label\", which would send, call, pay or delete something. First use ask_user to " +
                             "confirm with the user, then tap again if they say yes."
                     } else a11y.tapPoint(x, y).also {
@@ -233,21 +273,34 @@ class PhoneAgent(
                 "swipe" -> if (a11y.swipe(
                         a.getDouble("x1").toFloat(), a.getDouble("y1").toFloat(),
                         a.getDouble("x2").toFloat(), a.getDouble("y2").toFloat(),
-                        a.optLong("duration_ms", 400).coerceIn(50, 3000),
-                    )) "Swiped." else "Swipe failed."
-                "type_text" -> a11y.typeText(a.optIntOrNull("element_id"), a.getString("text"), a.optBoolean("press_enter", false),
-                    confirmed = userConfirmed || !settings.confirmSensitive)
+                        a.optLong("duration_ms", 320).coerceIn(50, 3000),
+                    )) "Swiped." else { isError = true; "Swipe failed." }
+                "type_text" -> {
+                    if (!observeAfter) { minWaitMs = 60; maxWaitMs = 120; settleMs = 40 }
+                    a11y.typeText(a.optIntOrNull("element_id"), a.getString("text"), a.optBoolean("press_enter", false),
+                        confirmed = userConfirmed || !settings.confirmSensitive)
+                }
                 "scroll" -> a11y.scroll(a.optIntOrNull("element_id"), a.optString("direction", "down"))
                 "press_key" -> a.getString("key").let {
                     if (it in setOf("back", "home", "recents", "notifications", "quick_settings")) a11y.pressKey(it)
-                    else "Only back, home, recents, notifications and quick_settings can be pressed."
+                    else { isError = true; "Only back, home, recents, notifications and quick_settings can be pressed." }
                 }
-                "open_app" -> { settleMs = 2500; a11y.openApp(a.getString("name")) }
-                "wait" -> { settleMs = (a.optDouble("seconds", 2.0) * 1000).toLong().coerceIn(0, 15000); "Waited." }
+                "open_app" -> {
+                    minWaitMs = 120; maxWaitMs = 1600; settleMs = 160; waitForPkg = true
+                    a11y.openApp(a.getString("name"))
+                }
+                "open_url" -> {
+                    minWaitMs = 120; maxWaitMs = 1600; settleMs = 180; waitForPkg = true
+                    a11y.openUrl(a.getString("url"))
+                }
+                "wait" -> {
+                    fixedSleepMs = (a.optDouble("seconds", 1.5) * 1000).toLong().coerceIn(0, 15000)
+                    "Waited."
+                }
                 "look_at_screen" -> {
                     if (!canScreenshot) "Screenshots are not available on this device or are turned off."
                     else {
-                        settleMs = 0
+                        maxWaitMs = 0
                         val (jpeg, scale) = a11y.screenshot()
                         image = jpeg
                         "Screenshot attached. It is scaled by $scale: to tap something you see in it, divide its " +
@@ -255,7 +308,7 @@ class PhoneAgent(
                     }
                 }
                 "ask_user" -> {
-                    settleMs = 0
+                    maxWaitMs = 0
                     val answer = host.ask(a.getString("question"))
                     userConfirmed = SensitiveActions.isYes(answer)
                     answer?.let { "The user said: \"$it\"" } ?: "The user did not answer."
@@ -273,15 +326,32 @@ class PhoneAgent(
                 else -> message.substringBefore(" Installed apps include:").substringBefore(" It is scaled")
             })
             val actionMs = android.os.SystemClock.elapsedRealtime() - toolStartedAt
-            if (settleMs > 0) {
-                val waitStartedAt = android.os.SystemClock.elapsedRealtime()
-                Thread.sleep(settleMs)
-                waitMs = android.os.SystemClock.elapsedRealtime() - waitStartedAt
+            val waitMs = when {
+                host.isCancelled || message == SensitiveActions.MANUAL -> 0L
+                fixedSleepMs >= 0L -> {
+                    val ws = android.os.SystemClock.elapsedRealtime()
+                    if (fixedSleepMs > 0) Thread.sleep(fixedSleepMs)
+                    android.os.SystemClock.elapsedRealtime() - ws
+                }
+                maxWaitMs > 0L -> a11y.waitForScreenChange(
+                    previousHash = prevHash,
+                    previousPackage = prevPkg,
+                    actionStartedAt = toolStartedAt,
+                    minWaitMs = if (!observeAfter) minWaitMs.coerceAtMost(90L) else minWaitMs,
+                    maxWaitMs = if (!observeAfter) maxWaitMs.coerceAtMost(240L) else maxWaitMs,
+                    settleMs = settleMs,
+                    waitForPackageChange = waitForPkg,
+                    isCancelled = { host.isCancelled },
+                )
+                else -> 0L
             }
-            if (host.isCancelled || message == SensitiveActions.MANUAL) return ToolOutput(call.id, message)
+            if (host.isCancelled || message == SensitiveActions.MANUAL || !observeAfter) {
+                Log.i(TAG, "tool=${call.name} action=${actionMs}ms wait=${waitMs}ms observe=$observeAfter")
+                return ToolOutput(call.id, message, isError = isError, imageJpeg = image)
+            }
             val screen = observe(a11y)
             Log.i(TAG, "tool=${call.name} action=${actionMs}ms wait=${waitMs}ms total=${android.os.SystemClock.elapsedRealtime() - toolStartedAt}ms")
-            ToolOutput(call.id, "$message\n\n$screen", imageJpeg = image)
+            ToolOutput(call.id, "$message\n\n$screen", isError = isError, imageJpeg = image)
         } catch (e: Exception) {
             host.recordStep("Could not finish the ${call.name.replace('_', ' ')} step.")
             Log.w(TAG, "tool ${call.name} failed", e)
@@ -317,6 +387,7 @@ class PhoneAgent(
 
     private fun describe(call: ToolCall) = when (call.name) {
         "open_app" -> "Opening ${call.arguments.optString("name")}…"
+        "open_url" -> "Opening link…"
         "type_text" -> "Typing…"
         "ask_user" -> "Asking you a question…"
         "look_at_screen" -> "Looking at the screen…"
@@ -329,6 +400,8 @@ class PhoneAgent(
         private const val TAG = "PhoneAgent"
         private const val COMPACT_ELEMENTS = 80
         private const val COMPACT_SCREEN_CHARS = 4500
+        private const val MAX_CHAINED_ACTIONS = 3
+        private val BATCH_STOPPERS = setOf("open_app", "open_url", "ask_user", "look_at_screen", "finish", "scroll")
 
         /**
          * The fixed system prompt. It never contains the date, notes or memories, so it is identical on every request
@@ -358,10 +431,10 @@ How you see the phone: after every action you receive a fresh list of the on-scr
   [12] Button "Send" desc="Send message" id=send {click} @(980,2100)
 The number in brackets is the element_id to pass to tap, long_press, type_text and scroll. Ids change after every action, so always use ids from the most recent screen. @(x,y) is the element's centre in screen pixels, for tap_point and swipe. If the element list is empty or doesn't show what you need (games, maps, images, custom-drawn apps), call look_at_screen for a screenshot when it is available.
 
-Working method:
-- Take one action at a time and check the new screen before deciding the next one.
-- Use open_app to launch apps rather than hunting for icons on the home screen.
-- To search, tap the app's search box or icon, type with type_text and press_enter true, then pick from the results on the new screen.
+Working method (act fast & fluidly):
+- You may chain up to 3 safe consecutive actions in one turn when the target is already known — for example, tap a text/search field followed immediately by type_text (omit element_id) with press_enter=true. After actions that open a new screen (open_app, open_url, scroll, look_at_screen), stop and inspect the fresh screen.
+- Use open_app to launch apps, or open_url to jump directly to an http/https link, rather than hunting for icons on the home screen.
+- To search, tap the app's search box or icon and type with type_text and press_enter true (chain both in one turn when the field is already visible), then pick from the results on the new screen.
 - To find a contact or chat, prefer the app's search box over scrolling long lists.
 - If something unexpected shows up (a pop-up, permission dialog, update prompt, sign-in nag), deal with it sensibly or go back.
 - If an element is not clickable, tap its parent row, or use tap_point at its @(x,y).
@@ -407,6 +480,8 @@ When done, call finish with a one or two sentence summary written to be spoken a
                 obj("key" to str("Which button.", if (onPhone) listOf("back", "home", "recents") else listOf("back", "home", "recents", "notifications", "quick_settings")), required = listOf("key"))))
             add(ToolSpec("open_app", "Launch an installed app by its name, e.g. 'WhatsApp', 'Settings', 'Chrome'.",
                 obj("name" to str("App name as shown on the home screen."), required = listOf("name"))))
+            if (!onPhone) add(ToolSpec("open_url", "Open an http or https URL directly in the default app or browser.",
+                obj("url" to str("Full https:// URL to open."), required = listOf("url"))))
             add(ToolSpec("wait", "Wait for something to load, then return the new screen.",
                 obj("seconds" to JSONObject().put("type", "number").put("description", "How long to wait, up to 15."), required = listOf("seconds"))))
             if (screenshots && !onPhone) add(ToolSpec("look_at_screen", "Get a screenshot of the current screen.", obj()))

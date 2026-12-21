@@ -37,10 +37,12 @@ class OnboardingActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.jarvis.assistant.ai.configureAppCheck(this, intent)
         ui = ActivityOnboardingBinding.inflate(layoutInflater)
         setContentView(ui.root)
         ui.root.padForSystemBars()
         settings = Settings(this)
+        settings.ensureDefaultGeminiProfile()
         step = savedInstanceState?.getString("step")?.let { Step.valueOf(it) } ?: Step.WELCOME
         ui.primaryButton.setOnClickListener { primaryAction() }
         ui.skipButton.setOnClickListener { next() }

@@ -364,7 +364,7 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
             }.getOrNull()
             if (record.state != AudioRecord.STATE_INITIALIZED) return MicExit.FAILED
             record.startRecording()
-            val pcm = ShortArray(SAMPLE_RATE / 10) // 100 ms
+            val pcm = ShortArray(SAMPLE_RATE / 20) // 50 ms frames for lower wake-word and ASR latency
             var errorReads = 0
             var zeroReads = 0
             var reads = 0
@@ -378,10 +378,10 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
                 if (n == 0) continue
                 errorReads = 0
                 reads++
-                if (reads % 10 == 0 && record.recordingState != AudioRecord.RECORDSTATE_RECORDING) return MicExit.FAILED
+                if (reads % 20 == 0 && record.recordingState != AudioRecord.RECORDSTATE_RECORDING) return MicExit.FAILED
                 // Checked every 0.3 s so the call-mode microphone is ready within a moment of Jarvis starting to speak.
-                if (reads % 3 == 0 && wantsEchoCancellation() != openedWithEcho) return MicExit.RESTART
-                if (reads == 10 && micProblemReported) {
+                if (reads % 6 == 0 && wantsEchoCancellation() != openedWithEcho) return MicExit.RESTART
+                if (reads == 20 && micProblemReported) {
                     micProblemReported = false
                     main.post { onMicProblem?.invoke("ok", 0) } // a second of real audio: the microphone is back
                 }
@@ -401,7 +401,7 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
                 val (session, backlog) = synchronized(lock) {
                     val c = command
                     if (c == null && capturing) {
-                        if (afterWake.size < 50) afterWake += samples // up to 5 s
+                        if (afterWake.size < 100) afterWake += samples // up to 5 s at 50 ms
                         return@synchronized null to null
                     }
                     c to c?.pending?.toList()?.also { c.pending.clear() }
@@ -417,7 +417,7 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
                 }
                 if (capturing) continue
                 recent.addLast(samples)
-                while (recent.size > 15) recent.removeFirst()
+                while (recent.size > 30) recent.removeFirst() // 1.5 s at 50 ms
                 if (checkBargeIn(samples)) continue
                 val kws = spotter
                 if (kws != null && wakeEnabled && !(speakingWords != null && speakingSaysName)) {
@@ -482,7 +482,7 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
         if (spoken == null) return false
         val asr = recognizer ?: return false
         sinceSpeaking.addLast(samples)
-        while (sinceSpeaking.size > 30) sinceSpeaking.removeFirst() // 3 s
+        while (sinceSpeaking.size > 60) sinceSpeaking.removeFirst() // 3 s at 50 ms
         if (!speakingSaysStop && heardStop(samples)) {
             synchronized(echoLog) { echoLog += "stop [keyword]" }
             val callback = onBargeIn
@@ -579,7 +579,7 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
         fun silenceNeededMs(text: String): Long = if (endsMidSentence(text)) CONTINUATION_MS else END_OF_SPEECH_MS
         private const val MAX_READ_ERRORS = 10
         private const val ECHO_HOLD_MS = 1200L
-        private const val SILENT_READS = 50          // 5 s of exact zeros = the microphone is blocked
+        private const val SILENT_READS = 100         // 5 s of exact zeros at 50 ms = the microphone is blocked
         private const val MAX_BLOCKED_RESTARTS = 2   // after that, assume the phone really outputs digital silence
 
         /** Words that mean "be quiet" when said over Jarvis. */
@@ -636,6 +636,7 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
         const val MAX_COMMAND_MS = 30_000L
 
         private val LEADING_YES = Regex("^(?i)yes[,.!?]*\\s+")
+        private val LEADING_FILLER = Regex("^(?i)(?:uh+|um+|erm?)[,.!?]*\\s+(?=\\S)")
 
         /**
          * Removes the wake word (and anything before it) from the front of a transcript, plus Jarvis's
@@ -662,7 +663,7 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
                 }
             }
             val rest = words.drop(cut).joinToString(" ").trimStart(',', '.', '!', '?', ' ')
-            return LEADING_YES.replace(rest, "").trim().replaceFirstChar { it.uppercase() }
+            return LEADING_FILLER.replace(LEADING_YES.replace(rest, ""), "").trim().replaceFirstChar { it.uppercase() }
         }
 
         private fun letters(w: String) = w.lowercase().filter { it.isLetter() }
