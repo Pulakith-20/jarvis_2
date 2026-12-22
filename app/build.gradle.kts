@@ -32,12 +32,6 @@ android {
     // secrets). Without them, release builds are unsigned and only debug builds can be installed.
     val keystore = System.getenv("JARVIS_KEYSTORE")
     signingConfigs {
-        create("debugConfig") {
-            storeFile = file("${rootDir}/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-        }
         if (keystore != null) {
             create("release") {
                 storeFile = file(keystore)
@@ -47,11 +41,7 @@ android {
             }
         }
     }
-
     buildTypes {
-        debug {
-            signingConfig = signingConfigs.getByName("debugConfig")
-        }
         release {
             isMinifyEnabled = false
             if (keystore != null) signingConfig = signingConfigs.getByName("release")
