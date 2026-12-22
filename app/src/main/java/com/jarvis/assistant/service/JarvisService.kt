@@ -512,7 +512,9 @@ class JarvisService : Service() {
     private fun isSteeringPhrase(text: String): Boolean {
         val t = text.trim().lowercase()
         return t.startsWith("actually ") || t.startsWith("instead ") || t.startsWith("no ") ||
-            t.startsWith("no, ") || t.startsWith("change it ") || t.startsWith("wait ")
+            t.startsWith("no, ") || t.startsWith("nope ") || t.startsWith("change it ") ||
+            t.startsWith("wait ") || t.startsWith("hold on ") || t.startsWith("switch to ") ||
+            t.startsWith("make it ") || t.startsWith("not that ")
     }
 
 

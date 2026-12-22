@@ -127,7 +127,7 @@
     <string name="models_title">मॉडल</string>
     <string name="models_intro">Jarvis आपका मुख्य मॉडल (★) इस्तेमाल करता है। किसी मॉडल को बदलने या मुख्य बनाने के लिए उस पर टैप करें।</string>
     <string name="no_models">अभी कोई मॉडल नहीं</string>
-    <string name="no_models_hint">Claude, OpenAI, या अपने कंप्यूटर पर LM Studio या Ollama से चल रहा मॉडल जोड़ें।</string>
+    <string name="no_models_hint">इन-बिल्ट Gemini (बिना API कुंजी), Claude, OpenAI, या LM Studio या Ollama वाला स्थानीय मॉडल जोड़ें।</string>
     <string name="add_model">मॉडल जोड़ें</string>
     <string name="use_backup_models">बैकअप मॉडल इस्तेमाल करें</string>
     <string name="backup_models_hint">अगर मुख्य मॉडल तक न पहुंचा जा सके (ऑफ़लाइन, क्रेडिट ख़त्म, सर्वर बंद), तो Jarvis ऊपर से नीचे आपके दूसरे मॉडल के साथ काम जारी रखता है।</string>
@@ -142,6 +142,7 @@
     <string name="connection">कनेक्शन</string>
     <string name="model_name_hint">नाम (ऐप में दिखेगा)</string>
     <string name="model_id">मॉडल ID</string>
+    <string name="quick_models_hint">नवीनतम तेज़ मॉडल (चुनने के लिए टैप करें)</string>
     <string name="effort_hint">मेहनत: कम यानी तेज़, ज़्यादा यानी ज़्यादा सावधान</string>
     <string name="effort_low">कम</string>
     <string name="effort_medium">मध्यम</string>
@@ -163,7 +164,8 @@
     <string name="help_lmstudio">अपने कंप्यूटर पर: LM Studio खोलें → Developer → सर्वर शुरू करें और \"Serve on Local Network\" चालू करें। नीचे अपने कंप्यूटर का IP पता डालें और tool calling सपोर्ट करने वाला मॉडल लोड करें (जैसे Qwen)।</string>
     <string name="help_ollama">अपने कंप्यूटर पर Ollama को OLLAMA_HOST=0.0.0.0 के साथ शुरू करें ताकि फ़ोन उस तक पहुंच सके, फिर नीचे अपने कंप्यूटर का IP पता डालें। tool calling सपोर्ट करने वाला मॉडल इस्तेमाल करें।</string>
     <string name="help_openrouter">openrouter.ai/keys पर API कुंजी बनाएं। साइट पर दी गई कोई भी मॉडल ID इस्तेमाल करें।</string>
-    <string name="help_gemini">aistudio.google.com → Get API key पर API कुंजी बनाएं। मॉडल को auto रहने दें, Jarvis आपकी कुंजी के लिए सबसे नया समर्थित Gemini मॉडल खुद चुनेगा; या खुद चुनने के लिए मॉडल ID लिखें।</string>
+    <string name="help_firebase_gemini">इन-बिल्ट Gemini बिना किसी API कुंजी के अपने-आप जुड़ जाता है। तेज़ फ़ोन नियंत्रण के लिए Gemini 4 Hydrogen (कम थिंकिंग) और तुरंत बैकअप के लिए Gemini 3.5 Flash-Lite इस्तेमाल करता है।</string>
+    <string name="help_gemini">aistudio.google.com → Get API key पर API कुंजी बनाएं। मॉडल को auto रहने दें, Jarvis सबसे पहले Gemini 4 Hydrogen चुनेगा; तेज़ फ़ोन नियंत्रण के लिए थिंकिंग स्पीड कम रखें।</string>
     <string name="help_groq">console.groq.com/keys पर API कुंजी बनाएं।</string>
     <string name="help_custom">OpenAI-संगत /chat/completions endpoint और tool calling वाला कोई भी सर्वर।</string>
     <string name="skip_for_now">अभी छोड़ें</string>
@@ -186,7 +188,7 @@
     <string name="ob_dl_body">तीन डाउनलोड जो पूरी तरह आपके फ़ोन पर चलते हैं: \"Hey Jarvis\" सुनने वाला, आपके आदेशों के लिए आवाज़ पहचान, और Kokoro, एक स्वाभाविक आवाज़। हो सके तो Wi-Fi इस्तेमाल करें। डाउनलोड होते समय आप आगे बढ़ सकते हैं।</string>
     <string name="download_all">सब डाउनलोड करें (175 MB)</string>
     <string name="ob_model_title">मेरा दिमाग़ जोड़ें</string>
-    <string name="ob_model_body_none">सोचने का काम करने वाला AI चुनें: Claude, OpenAI, या आपके अपने कंप्यूटर पर LM Studio या Ollama वाला मॉडल। आप बाद में और मॉडल जोड़कर किसी एक को मुख्य चुन सकते हैं।</string>
+    <string name="ob_model_body_none">इन-बिल्ट Gemini के लिए API कुंजी नहीं चाहिए। आप Claude, OpenAI, या LM Studio/Ollama वाला स्थानीय मॉडल भी जोड़ सकते हैं।</string>
     <string name="ob_model_body">मैं %1$s से सोचूंगा। आप मॉडल पेज पर और मॉडल जोड़ सकते हैं और मुख्य मॉडल बदल सकते हैं।</string>
     <string name="ob_done_title">सभी सिस्टम चालू</string>
     <string name="ob_done_body">कभी भी \"Hey Jarvis\" कहें, या ऐप में माइक पर टैप करें। बोलकर देखें: \"Hey Jarvis, message my wife on WhatsApp and tell her I love her.\"</string>

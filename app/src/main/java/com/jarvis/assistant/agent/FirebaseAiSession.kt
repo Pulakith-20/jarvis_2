@@ -24,9 +24,9 @@ import com.jarvis.assistant.ProviderConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonArray
@@ -143,10 +143,10 @@ class FirebaseAiSession(
         val contents = history.toList() + userContent
 
         return runBlocking {
-            val job = launch {}
-            activeJob = job
+            val deferred = async { runWithFallback(contents, onText) }
+            activeJob = deferred
             try {
-                val result = runWithFallback(contents, onText)
+                val result = deferred.await()
                 history += userContent
                 if (result.rawModelParts.isNotEmpty()) {
                     history += Content(role = "model", parts = result.rawModelParts)
@@ -165,7 +165,7 @@ class FirebaseAiSession(
                 val msg = e.localizedMessage?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
                 throw IOException("Gemini error: $msg", e)
             } finally {
-                if (activeJob === job) activeJob = null
+                if (activeJob === deferred) activeJob = null
             }
         }
     }
@@ -245,14 +245,28 @@ class FirebaseAiSession(
             }
         }
 
-        // Fallback check if SDK placed text only on chunk.text
+        val coalescedParts = buildList {
+            val pendingText = StringBuilder()
+            for (part in rawParts) {
+                if (part is TextPart) {
+                    pendingText.append(part.text)
+                } else {
+                    if (pendingText.isNotEmpty()) {
+                        add(TextPart(pendingText.toString()))
+                        pendingText.clear()
+                    }
+                    add(part)
+                }
+            }
+            if (pendingText.isNotEmpty()) add(TextPart(pendingText.toString()))
+        }
         return StreamResult(
             turn = AssistantTurn(
                 text = textBuf.toString().trim(),
                 toolCalls = calls,
                 stopNote = if (calls.isEmpty() && textBuf.isBlank()) stopNote else null,
             ),
-            rawModelParts = rawParts,
+            rawModelParts = coalescedParts,
         )
     }
 

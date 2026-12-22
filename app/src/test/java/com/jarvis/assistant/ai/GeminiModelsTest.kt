@@ -71,4 +71,24 @@ class GeminiModelsTest {
             com.jarvis.assistant.agent.OpenAiCompatibleSession.resolveReasoningEffort("ollama", "qwen2.5:14b", "low", isAgent = true),
         )
     }
+
+    @Test
+    fun firebaseThinkingLevelGuardsUnsupportedMinimal() {
+        assertEquals(
+            com.google.firebase.ai.type.ThinkingLevel.LOW,
+            com.jarvis.assistant.agent.FirebaseAiSession.resolveThinkingLevel("gemini-4-hydrogen", "minimal"),
+        )
+        assertEquals(
+            com.google.firebase.ai.type.ThinkingLevel.LOW,
+            com.jarvis.assistant.agent.FirebaseAiSession.resolveThinkingLevel("gemini-3.8-flash", "minimal"),
+        )
+        assertEquals(
+            com.google.firebase.ai.type.ThinkingLevel.MINIMAL,
+            com.jarvis.assistant.agent.FirebaseAiSession.resolveThinkingLevel("gemini-3.5-flash-lite", "minimal"),
+        )
+        assertEquals(
+            com.google.firebase.ai.type.ThinkingLevel.LOW,
+            com.jarvis.assistant.agent.FirebaseAiSession.resolveThinkingLevel("gemini-4-hydrogen", ""),
+        )
+    }
 }

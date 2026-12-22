@@ -204,12 +204,13 @@ class PhoneAgent(
                 }
                 if (host.isCancelled) return Outcome.Done(AgentResult(false, "Okay, I stopped."))
                 val isLast = idx == toRun.lastIndex
-                val observeAfter = isLast || call.name in BATCH_STOPPERS
+                val submitsScreen = call.name == "type_text" && call.arguments.optBoolean("press_enter", false)
+                val observeAfter = isLast || call.name in BATCH_STOPPERS || submitsScreen
                 val output = execute(a11y, call, observeAfter = observeAfter)
                 if (output.text == SensitiveActions.MANUAL) return Outcome.Done(AgentResult(false, SensitiveActions.MANUAL))
                 results += output
                 actionLog += call.name
-                if (output.isError || output.text.startsWith("Blocked:") || call.name in BATCH_STOPPERS) {
+                if (output.isError || output.text.startsWith("Blocked:") || call.name in BATCH_STOPPERS || submitsScreen) {
                     haltBatch = true
                 }
             }
